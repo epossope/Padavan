@@ -119,8 +119,8 @@ First-person means trusted owner: never make a person reference/resolve. Spendin
 OPERATION_CONTRACT = {
     "reads": {
         "person.resolve": {"entity_refs": ["person"]}, "person.interactions_list": {"entity_refs": ["person"]},
-        "person.list": {"filters": ["query", "relationship", "limit"]},
-        "knowledge.search": {"filters": ["query", "project", "category", "entity", "date_from", "date_to", "limit"]},
+        "person.list": {"filters": ["query", "relationship", "limit"], "guidance": "Query searches profile names, notes, relationships and projects. Use for identifying people by project/context; do not resolve a project as a person."},
+        "knowledge.search": {"filters": ["query", "project", "category", "entity", "date_from", "date_to", "limit"], "guidance": "Saved material search. Project-linked people can live in person.list rather than Knowledge Store. For questions spanning people and materials, read both; an empty result in one source does not prove the other is empty. Prefer query for partial project names; project is an explicit filter."},
         "event.list": {"filters": ["date_from", "date_to", "status", "limit"], "person_via": "entity_refs"},
         "event.search": {"filters": ["query", "date_from", "date_to", "limit"], "person_via": "entity_refs"},
         "finance.summary": {"period": ["today", "yesterday", "7_days", "current_month", "custom"], "filters": ["period", "date_from", "date_to"]},

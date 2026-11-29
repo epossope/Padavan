@@ -66,7 +66,9 @@ class StreamingRuntimeTests(unittest.TestCase):
         names = ToolPackResolver().select_names("Запиши расход 350 рублей на кофе")
         self.assertIn("knowledge_search", names)
         self.assertIn("add_expense", names)
-        self.assertNotIn("internet_search", names)
+        self.assertIn("internet_search", names)
+        self.assertIn("get_people", names)
+        self.assertNotIn("person_upsert", names)
 
     def test_draft_throttle_uses_growth_and_deadline(self):
         ticks = iter([0.4, 0.5, 0.8, 1.7])

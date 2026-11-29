@@ -19,8 +19,10 @@ from xml.sax.saxutils import escape
 ALLOWED_EXTENSIONS = {
     ".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".csv",
     ".docx", ".xlsx", ".zip",
+    ".yaml", ".yml", ".toml", ".ini", ".sql", ".xml", ".sh",
+    ".jsx", ".tsx", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".cs",
 }
-TEXT_EXTENSIONS = {".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".csv"}
+TEXT_EXTENSIONS = ALLOWED_EXTENSIONS - {".docx", ".xlsx", ".zip"}
 MIME_TYPES = {
     ".txt": "text/plain", ".md": "text/markdown", ".py": "text/x-python",
     ".js": "text/javascript", ".ts": "text/typescript", ".html": "text/html",

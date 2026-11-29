@@ -19,6 +19,7 @@ concrete provider; others can be plugged in without touching the pipeline.
 from __future__ import annotations
 
 import ipaddress
+from contextlib import ExitStack
 import re
 import socket
 from abc import ABC, abstractmethod
@@ -226,17 +227,25 @@ class HttpUrlEnricher(UrlEnricher):
 
     def __init__(self, headers=None, fetch_bytes_limit: int = 2_000_000,
                  max_redirects: int = 5, timeout: float = 10.0,
-                 allowed_hosts=None):
+                 allowed_hosts=None, allow_pdf: bool = False):
         self.headers = headers or DEFAULT_HEADERS
         self.fetch_bytes_limit = int(fetch_bytes_limit)
         self.max_redirects = int(max_redirects)
         self.timeout = float(timeout)
         self.allowed_hosts = frozenset(allowed_hosts) if allowed_hosts else None
+        self.allow_pdf = allow_pdf
+        self.content_type = ""
 
     # -- fetching (manual redirects so every hop is re-validated) ------------
     def _fetch(self, url: str, timeout: float):
         import requests
-        session = requests.Session()
+        # Research can read several sources in one turn. Always release the
+        # pooled connection, including redirect, timeout and size-limit errors.
+        with ExitStack() as cleanup:
+            session = cleanup.enter_context(requests.Session())
+            return self._fetch_response(session, url, timeout, cleanup)
+
+    def _fetch_response(self, session, url: str, timeout: float, cleanup):
         current = url
         response = None
         for _ in range(self.max_redirects + 1):
@@ -245,6 +254,7 @@ class HttpUrlEnricher(UrlEnricher):
                 current, timeout=timeout, headers=self.headers,
                 allow_redirects=False, stream=True,
             )
+            cleanup.callback(response.close)
             if response.status_code in (301, 302, 303, 307, 308):
                 location = response.headers.get("location")
                 response.close()
@@ -262,7 +272,8 @@ class HttpUrlEnricher(UrlEnricher):
             raise EnrichmentError(f"http_{status_code}")
 
         ctype = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if ctype and not any(ctype.startswith(p) for p in _TEXT_CONTENT_TYPES):
+        self.content_type = ctype
+        if ctype and not any(ctype.startswith(p) for p in _TEXT_CONTENT_TYPES) and not (self.allow_pdf and ctype == "application/pdf"):
             response.close()
             raise EnrichmentError(f"not_html:{ctype or 'unknown'}")
 
@@ -283,6 +294,11 @@ class HttpUrlEnricher(UrlEnricher):
                 raise EnrichmentError("too_large")
         response.close()
         return current, raw, encoding
+
+    def fetch_document(self, url: str):
+        """Bounded raw document fetch, with the same redirect/host checks."""
+        final_url, raw, encoding = self._fetch(url, self.timeout)
+        return final_url, raw, encoding, self.content_type
 
     # -- public --------------------------------------------------------------
     def enrich(self, url: str, timeout=None) -> UrlEnrichment:

@@ -8,10 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_FILES = (
-    "amvera.yml", "requirements.txt",
+    "amvera.yml", "requirements.txt", "Dockerfile", ".dockerignore",
     "artifact_service.py", "bot.py", "diagnostics.py", "ingestion.py",
     "knowledge_store.py", "media_cache.py", "miniapp_api.py", "model_router.py",
-    "retrieval.py", "streaming_runtime.py", "telegram_renderer.py", "url_enricher.py",
+    "retrieval.py", "streaming_runtime.py", "telegram_renderer.py", "url_enricher.py", "research_reader.py",
     # Imported by bot.py now (entity resolver) or lazily by the unchanged
     # default-off semantic/shadow paths.  They must be present even while the
     # production semantic runtime is disabled.
