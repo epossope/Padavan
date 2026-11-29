@@ -6,6 +6,20 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from artifact_service import TEXT_EXTENSIONS
+
+MAX_AGENT_ROUNDS = 8
+
+
+def agent_tool_choice(initial_choice, round_index, *, needs_artifact=False, has_artifact=False, force_artifact=False):
+    """Leave room for prerequisite reads before a requested file is produced."""
+    if needs_artifact and not has_artifact:
+        if force_artifact or round_index >= MAX_AGENT_ROUNDS - 2:
+            return {"type": "function", "function": {"name": "artifact_create"}}
+        if round_index == 0 and isinstance(initial_choice, dict) and initial_choice.get("function", {}).get("name") == "artifact_create":
+            return "required"
+    return initial_choice if round_index == 0 else "auto"
+
 
 TOOL_PACKS = {
     "core_memory": {"knowledge_search", "knowledge_get"},
@@ -13,7 +27,7 @@ TOOL_PACKS = {
     "finance": {"add_expense", "add_income", "update_last_expense", "get_expenses", "finance_summary", "finance_list_transactions", "delete_expense"},
     "people": {"person_upsert", "person_interaction", "get_people", "delete_person", "delete_interaction",
                "person_media_list", "link_person_media"},
-    "web": {"internet_search", "get_weather"},
+    "web": {"internet_search", "internet_read", "get_weather"},
     "files": {"knowledge_files", "send_stored_image", "get_files", "delete_file", "artifact_create"},
     "notes": {"get_notes", "note_list", "save_note", "update_note", "delete_note"},
     "preferences": {"set_timezone", "set_briefing_preferences", "get_behavior_rules", "save_behavior_rule", "update_behavior_rule", "delete_behavior_rule"},
@@ -94,6 +108,12 @@ _ARTIFACT_NOUNS = ("файл", "документ", "word", "таблиц", "exce
 
 def is_artifact_request(text: str) -> bool:
     lowered = str(text or "").lower()
+    # A concrete source/config filename is a format contract, not a keyword
+    # guess. Explanations of an existing file do not request an artifact.
+    if any(verb in lowered for verb in (*_ARTIFACT_VERBS, "напиши", "сгенерируй")) and re.search(
+        r"\b[\w-]+\.(?:" + "|".join(re.escape(ext[1:]) for ext in sorted(TEXT_EXTENSIONS)) + r")\b", lowered
+    ):
+        return True
     return any(phrase in lowered for phrase in _ARTIFACT_ACTIONS) or (
         any(verb in lowered for verb in _ARTIFACT_VERBS) and
         any(noun in lowered for noun in _ARTIFACT_NOUNS)
@@ -105,6 +125,9 @@ def artifact_request_extension(text: str) -> str:
     lowered = str(text or "").lower()
     if not is_artifact_request(lowered):
         return ""
+    for explicit in re.finditer(r"\b[\w-]+(\.[a-z]+)\b", lowered):
+        if explicit.group(1) in TEXT_EXTENSIONS:
+            return explicit.group(1)
     # Explicit formats win over generic nouns such as "table" or "document".
     formats = (
         (".html", (".html", " html", "веб-страниц", "web page", "landing", "лендинг", "сайт")),
@@ -140,6 +163,7 @@ def artifact_request_instruction(text: str) -> str:
         "Пользователь явно запросил готовый файл. Обязательно вызови artifact_create и не "
         "заменяй файл обычным сообщением." + format_rule +
         " Таблица означает XLSX, если пользователь явно не назвал другой формат."
+        " Исходный код внутри файла сохраняй дословно: отступы, операторы, кавычки, обратные кавычки и звёздочки являются частью кода."
     )
 
 
@@ -202,11 +226,15 @@ class ToolPackResolver:
 
     def select_names(self, text: str) -> set[str]:
         lowered = str(text or "").lower()
-        packs = {"core_memory", "planning"}
+        # Read capabilities are always available. A keyword router must not
+        # hide research or people lookup for paraphrases and follow-ups.
+        packs = {"core_memory", "planning", "web"}
+        if is_artifact_request(text):
+            packs.add("files")
         for pack, words in self.RULES.items():
             if any(word in lowered for word in words):
                 packs.add(pack)
-        return set().union(*(TOOL_PACKS[name] for name in packs))
+        return set().union(*(TOOL_PACKS[name] for name in packs)) | {"get_people"}
 
     def resolve(self, tools: list[dict], text: str) -> list[dict]:
         names = self.select_names(text)

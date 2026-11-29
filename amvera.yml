@@ -1,13 +1,10 @@
 meta:
-  environment: python
+  environment: docker
   toolchain:
-    name: pip
-    version: "3.12"
+    name: docker
 build:
-  requirementsPath: requirements.txt
-  useCache: true
+  dockerfile: Dockerfile
 run:
-  scriptName: bot.py
   containerPort: 8080
   servicePort: 80
   persistenceMount: /data

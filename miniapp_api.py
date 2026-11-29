@@ -734,7 +734,7 @@ def register_miniapp(app, core):
         started = time.perf_counter()
         with core.conn() as c:
             task_rows = [dict(r) for r in c.execute("SELECT id,text,due_date,priority,status,completed_at FROM tasks WHERE chat_id=? ORDER BY status,due_date,id DESC LIMIT 200", (cid,))]
-            reminders = [dict(r) for r in c.execute("SELECT id,text,remind_at_utc,acknowledged FROM reminders WHERE chat_id=? ORDER BY remind_at_utc DESC LIMIT 200", (cid,))]
+            reminders = [dict(r) for r in c.execute("SELECT id,text,remind_at_utc,acknowledged,sent FROM reminders WHERE chat_id=? ORDER BY remind_at_utc DESC LIMIT 200", (cid,))]
             cfg = c.execute("SELECT enabled,time,city,topics FROM briefings WHERE chat_id=?", (cid,)).fetchone()
         timings["tasks_ms"] = (time.perf_counter() - started) * 1000
         timings["reminders_ms"] = timings["tasks_ms"]

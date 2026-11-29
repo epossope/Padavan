@@ -162,6 +162,22 @@ class EntityResolver:
                 return self._result(mention, status, short, confidence=0.85 if len(short) == 1 else 0.0,
                                     reason="short_name" if len(short) == 1 else "short_name_ambiguous")
 
+            # Voice/text often omits ё. Keep canonical identity unchanged;
+            # accept this spelling variant only when owner-scoped candidates
+            # identify one person, and never use arbitrary fuzzy name matching.
+            folded = normalized.replace("ё", "е")
+            spelling = self._dedupe([
+                row for row in people
+                if folded in {
+                    normalize_person_identity(row["name"]).replace("ё", "е"),
+                    normalize_person_identity(row["name"]).split(" ", 1)[0].replace("ё", "е"),
+                }
+            ])
+            if spelling:
+                status = ResolutionStatus.RESOLVED if len(spelling) == 1 else ResolutionStatus.AMBIGUOUS
+                return self._result(mention, status, spelling, confidence=0.8 if len(spelling) == 1 else 0.0,
+                                    reason="spelling_variant" if len(spelling) == 1 else "spelling_ambiguous")
+
         if normalized in _CONTEXT_REFERENCES:
             contextual = self._context_candidates(trusted_owner, conversation_context)
             if contextual:

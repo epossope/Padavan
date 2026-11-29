@@ -196,7 +196,14 @@ class BotDomainServices:
     def __init__(self, bot_module: Any): self.bot = bot_module
     def read(self, owner: int, item: ValidatedRead) -> dict[str, Any]:
         person = next((r.resolved_id for r in item.entity_refs if r.type == "person"), None)
-        if item.domain == "person" and item.operation == "resolve": return {"ok": True, "person_id": person}
+        if item.domain == "person" and item.operation == "resolve":
+            with self.bot.conn() as connection:
+                row = connection.execute(
+                    "SELECT name,relationship,birthday,age,home_city,current_location,projects,notes FROM people WHERE chat_id=? AND id=?",
+                    (owner, person),
+                ).fetchone()
+            if not row: raise PlanValidationError("person_not_found")
+            return {"ok": True, "person_id": person, "items": [dict(row)]}
         if item.domain == "person" and item.operation == "interactions_list":
             if person is None: raise PlanValidationError("person_not_found")
             return self.bot.person_interactions_list(owner, person, **item.filters)
@@ -217,6 +224,9 @@ class BotDomainServices:
             if not name:
                 raise PlanValidationError("missing_person_target")
             fields.pop("name", None)
+            target = next((ref.resolved_id for ref in item.entity_refs if ref.type == "person"), None)
+            if target is not None:
+                return self.bot._person_upsert_identity(owner, name, trusted_person_id=target, **fields)
             return self.bot.person_upsert(owner, name, **fields)
         if item.domain == "event" and item.operation == "create":
             for dependency in item.depends_on:

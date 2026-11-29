@@ -8,3 +8,5 @@ cryptography>=43,<46
 pypdf>=5,<7
 lxml>=5,<7
 Pillow>=10,<12
+playwright==1.65.2
+psutil>=6,<8
