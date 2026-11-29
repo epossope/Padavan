@@ -32,6 +32,22 @@ def pdf_bytes(*texts, password=None):
 
 
 class DocumentReaderTests(unittest.TestCase):
+    def test_small_container_never_starts_local_chromium(self):
+        with patch.object(reader, "_container_memory", return_value=(512 * 1024 * 1024, 400 * 1024 * 1024)), patch.dict(os.environ, {"NOEMA_RESEARCH_BROWSER_CDP_URL": ""}), patch.object(reader.subprocess, "Popen") as start:
+            with self.assertRaisesRegex(EnrichmentError, "browser_memory_unavailable"):
+                reader.read_public_document("https://example.org/", render_js=True)
+        start.assert_not_called()
+
+    def test_pdf_budget_leaves_memory_for_the_bot(self):
+        process = Mock()
+        process.communicate.return_value = (json.dumps({"ok": True, "text": "PDF"}), "")
+        process.returncode = 0
+        process.poll.return_value = 0
+        with patch.object(reader, "_container_memory", return_value=(512 * 1024 * 1024, 400 * 1024 * 1024)), patch.object(reader.subprocess, "Popen", return_value=process):
+            reader.read_public_document("https://example.org/document.pdf")
+        request = json.loads(process.communicate.call_args.args[0])
+        self.assertEqual(304 * 1024 * 1024, request["memory_budget"])
+
     def test_pdf_pages_are_real_text_and_have_continuation(self):
         raw = pdf_bytes("First page research", "Second page result")
         with patch.object(reader.HttpUrlEnricher, "fetch_document", return_value=("https://example.org/document.pdf", raw, "utf-8", "application/pdf")):

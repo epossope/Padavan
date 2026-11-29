@@ -4640,7 +4640,7 @@ def internet_read(chat_id, url="", render_js=False, page=1, offset=0):
         document = read_public_document(url, render_js=render_js, page=page, offset=offset)
     except EnrichmentError as error:
         code = str(error).split(":", 1)[0]
-        safe_codes = {"http_401", "http_403", "http_404", "http_429", "too_large", "too_many_redirects", "not_html", "unsafe_url", "pdf_encrypted", "pdf_no_text", "invalid_pdf", "invalid_page", "invalid_offset", "invalid_read_range", "reader_busy", "reader_timeout", "reader_memory_limit", "browser_unavailable", "browser_sandbox_unavailable", "reader_failed", "no_readable_text"}
+        safe_codes = {"http_401", "http_403", "http_404", "http_429", "too_large", "too_many_redirects", "not_html", "unsafe_url", "pdf_encrypted", "pdf_no_text", "invalid_pdf", "invalid_page", "invalid_offset", "invalid_read_range", "reader_busy", "reader_timeout", "reader_memory_limit", "browser_unavailable", "browser_sandbox_unavailable", "browser_memory_unavailable", "reader_failed", "no_readable_text"}
         return {"ok": False, "tool": "internet_read", "error": code if code in safe_codes else "page_unavailable"}
     except Exception:
         return {"ok": False, "tool": "internet_read", "error": "page_unavailable"}
@@ -7587,6 +7587,7 @@ async def callback(update,context):
         text = (
             "⚡ <b>Быстрая команда</b>\n\n"
             "Скопируйте ключ и вставьте его в поле <b>token</b> готовой команды Noema на iPhone.\n\n"
+            "Команда обрабатывается так же, как сообщение в чате. Для защиты от повторной отправки добавьте в Shortcut генерацию UUID и поле <b>request_id</b> в JSON: один UUID на запуск, тот же UUID при сетевом повторе.\n\n"
             "<b>Ключ</b>:\n"
             f"<code>{quick_action_token(device_id, 'action', secret)}</code>"
         )
@@ -8941,7 +8942,15 @@ async def process_resource_tick(context):
 
 
 
-def quick_action_result(chat_id, action, payload):
+def quick_action_request_id(chat_id, device_id, client_request_id=None):
+    """Namespace an optional Shortcut-generated UUID by its authenticated owner/device."""
+    namespace = hashlib.sha256(f"{int(chat_id)}:{device_id}".encode()).hexdigest()[:24]
+    client = str(client_request_id or "").strip()[:128]
+    nonce = hashlib.sha256(client.encode()).hexdigest() if client else uuid.uuid4().hex
+    return f"iphone:{namespace}:{nonce}"
+
+
+def quick_action_result(chat_id, action, payload, *, request_id=None):
     if action == "note":
         text = str(payload.get("text") or "").strip()
         if not text:
@@ -8949,7 +8958,14 @@ def quick_action_result(chat_id, action, payload):
         # A voice shortcut is a normal Noema message, not an automatic note.
         # The assistant decides from the spoken phrase whether to answer, save a
         # note, create a task, reminder, budget item, and so on.
-        return True, ask(chat_id, text)
+        # Reuse Telegram/Mini App production dispatch, history and context.
+        # A handled semantic failure must never be repeated through ask().
+        for event in stream_agent_response(chat_id, text, request_id=request_id):
+            if event.get("type") == "done":
+                return True, str(event.get("text") or "")
+            if event.get("type") == "cancelled":
+                return False, "Запрос отменён."
+        return False, "Не удалось завершить запрос с iPhone."
     if action == "complete_next":
         plan = get_today_plan(chat_id)
         task = next((item for item in plan["tasks"] if item["status"] == "open"), None)
@@ -9001,12 +9017,14 @@ def ingest_from_iphone(chat_id, text="", attachment=None):
 async def send_quick_action_feedback(request, chat_id, ok, message):
     try:
         telegram_app = request.app["telegram_app"]
-        rendered_text = await asyncio.to_thread(live_ui_text, message)
-        sent = await telegram_send_with_retry(
-            telegram_app.bot, source="quick_action_feedback",
-            chat_id=chat_id, text=rendered_text, parse_mode="HTML")
-        if is_ephemeral_confirmation(message):
-            schedule_ephemeral_delete(telegram_app, sent)
+        chunks = TelegramRenderer.chunks(message)
+        for chunk in chunks:
+            rendered_text = await asyncio.to_thread(live_ui_text, chunk)
+            sent = await telegram_send_with_retry(
+                telegram_app.bot, source="quick_action_feedback",
+                chat_id=chat_id, text=rendered_text, parse_mode="HTML")
+            if len(chunks) == 1 and is_ephemeral_confirmation(message):
+                schedule_ephemeral_delete(telegram_app, sent)
     except Exception:
         return web.json_response({"ok": False, "error": "telegram_delivery_failed"}, status=502)
     return web.json_response({"ok": ok, "message": message})
@@ -9072,7 +9090,8 @@ async def quick_actions_run(request):
     if binding["action"] == "note":
         with contextlib.suppress(Exception):
             await show_iphone_input(request, device["chat_id"], payload.get("text") or payload.get("content") or "")
-    ok, message = await asyncio.to_thread(quick_action_result, device["chat_id"], binding["action"], payload)
+    request_id = quick_action_request_id(device["chat_id"], device_id, payload.get("request_id"))
+    ok, message = await asyncio.to_thread(quick_action_result, device["chat_id"], binding["action"], payload, request_id=request_id)
     return await send_quick_action_feedback(request, device["chat_id"], ok, message)
 
 

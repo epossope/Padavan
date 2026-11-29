@@ -28,6 +28,22 @@ RSS_LIMIT = 512 * 1024 * 1024
 _READER_SLOT = threading.BoundedSemaphore(1)
 
 
+def _container_memory():
+    """Return (limit, remaining) for a bounded Linux cgroup, or None."""
+    for limit_path, usage_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    ):
+        try:
+            limit = int(Path(limit_path).read_text().strip())
+            usage = int(Path(usage_path).read_text().strip())
+            if 0 < limit < 1 << 60:
+                return limit, max(0, limit - usage)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def _check_url(url):
     if not isinstance(url, str) or len(url) > 2048 or not is_safe_url(url):
         raise EnrichmentError("invalid_or_private_url")
@@ -181,6 +197,13 @@ def read_public_document(url, *, render_js=False, page=1, offset=0):
     parsed = urlparse(url)
     if parsed.username or parsed.password:
         raise EnrichmentError("credentials_in_url")
+    memory = _container_memory()
+    remote = os.getenv("NOEMA_RESEARCH_BROWSER_CDP_URL", "").strip()
+    if render_js and not remote and memory and memory[0] < 768 * 1024 * 1024:
+        raise EnrichmentError("browser_memory_unavailable")
+    job_budget = min(RSS_LIMIT, memory[1] - 96 * 1024 * 1024) if memory else RSS_LIMIT
+    if job_budget < 96 * 1024 * 1024:
+        raise EnrichmentError("reader_memory_limit")
     if not _READER_SLOT.acquire(blocking=False):
         raise EnrichmentError("reader_busy")
     process = None
@@ -204,7 +227,7 @@ def read_public_document(url, *, render_js=False, page=1, offset=0):
             text=True, encoding="utf-8", env=allowed_env, cwd=directory, **worker_options,
         )
         started = time.monotonic()
-        incoming = json.dumps({"url": url, "render_js": render_js, "page": page, "offset": offset})
+        incoming = json.dumps({"url": url, "render_js": render_js, "page": page, "offset": offset, "memory_budget": job_budget})
         while True:
             try:
                 output, _ = process.communicate(incoming, timeout=.2)
@@ -216,7 +239,8 @@ def read_public_document(url, *, render_js=False, page=1, offset=0):
                 try:
                     root = psutil.Process(process.pid)
                     usage = sum(item.memory_info().rss for item in [root, *root.children(recursive=True)] if item.is_running())
-                    if usage > RSS_LIMIT:
+                    available = _container_memory()
+                    if usage > job_budget or (available and available[1] < 64 * 1024 * 1024):
                         raise EnrichmentError("reader_memory_limit")
                 except psutil.Error:
                     pass
@@ -245,7 +269,8 @@ if __name__ == "__main__":
         payload = json.loads(sys.stdin.read(10000))
         if os.name == "posix" and not payload.get("render_js"):
             import resource
-            resource.setrlimit(resource.RLIMIT_AS, (384 * 1024 * 1024, 384 * 1024 * 1024))
+            memory_budget = min(384 * 1024 * 1024, int(payload.get("memory_budget", RSS_LIMIT)))
+            resource.setrlimit(resource.RLIMIT_AS, (memory_budget, memory_budget))
             resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
         result = {"ok": True, **_worker(payload)}
     except EnrichmentError as error:

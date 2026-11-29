@@ -143,12 +143,12 @@ class AskLoopRegressionTests(unittest.TestCase):
             self.assertEqual(bot.ask(7, "Найди информацию в интернете"), "Нашла информацию")
         self.assertEqual([call.args[3] for call in call_or.call_args_list], ["required", "auto"])
 
-    def test_iphone_note_quick_action_routes_to_ask(self):
-        with patch.object(bot, "ask", return_value="Ответ") as ask:
+    def test_iphone_note_quick_action_routes_to_shared_production_dispatch(self):
+        with patch.object(bot, "stream_agent_response", return_value=iter([{"type": "done", "text": "Ответ"}])) as stream:
             ok, answer = bot.quick_action_result(7, "note", {"text": "Напомни купить хлеб"})
         self.assertTrue(ok)
         self.assertEqual(answer, "Ответ")
-        ask.assert_called_once_with(7, "Напомни купить хлеб")
+        stream.assert_called_once_with(7, "Напомни купить хлеб", request_id=None)
 
 
 if __name__ == "__main__":
